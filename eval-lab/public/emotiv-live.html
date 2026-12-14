@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Camera check · Emotiv</title>
+  <link rel="icon" href="/lab/assets/daedalus-mark.svg?v=1" type="image/svg+xml" />
+  <link rel="stylesheet" href="/lab/assets/platform.css?v=2" />
+  <link rel="stylesheet" href="/lab/assets/emotiv-portal.css?v=3" />
+  <script src="/lab/assets/platform.js?v=2"></script>
+  <style>
+    /* Camera check: this device's camera, with the read drawn on the picture.
+       The picture takes the space and the read sits beside it, or under it on
+       a narrow screen. */
+    .cc {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+    }
+    @media (max-width: 900px), (orientation: portrait) {
+      .cc { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+      .cc-side { border-left: 0; border-top: 1px solid var(--line); max-height: 44vh; }
+    }
+    .cc-stage {
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: #000;
+      position: relative;
+    }
+    /* The frame takes the camera's own shape, set from the stream, so the
+       boxes and the picture share one rectangle. */
+    .cc-frame {
+      position: relative;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 4 / 3;
+      height: 100%;
+      background: #0a0a0a;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .cc-frame video, .cc-frame canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .cc-frame video { object-fit: fill; }
+    .cc-frame.mirror video { transform: scaleX(-1); }
+    .cc-ask {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      text-align: center;
+      color: #d4d4d4;
+      font-size: 14px;
+      line-height: 1.5;
+      background: rgba(0, 0, 0, 0.72);
+    }
+    .cc-ask[hidden] { display: none; }
+    .cc-btn {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-1);
+      background: var(--bg-3);
+      border: 1px solid var(--line-2);
+      border-radius: 8px;
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+    .cc-btn:hover { border-color: var(--primary-dim); color: var(--primary); }
+    .cc-btn[hidden] { display: none; }
+    .cc-side {
+      min-height: 0;
+      overflow: auto;
+      border-left: 1px solid var(--line);
+      background: var(--bg-2);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .cc-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cc-tab {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      text-decoration: none;
+      color: var(--ink-2);
+      border: 1px solid var(--line-2);
+      border-radius: 6px;
+      padding: 7px 10px;
+    }
+    .cc-tab.on { color: var(--primary); border-color: var(--primary-dim); }
+    .cc-read {
+      border: 1px solid var(--line-2);
+      border-left-width: 4px;
+      border-radius: 10px;
+      padding: 14px;
+      background: var(--bg-3);
+    }
+    .cc-read.ok { border-left-color: var(--ok); }
+    .cc-read.bad { border-left-color: var(--err); }
+    .cc-read h2 { margin: 0 0 6px; font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+    .cc-read p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+    .cc-cap {
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    .cc-kv { display: grid; gap: 6px; font-family: var(--mono); font-size: 11px; }
+    .cc-kv .row { display: flex; justify-content: space-between; gap: 12px; }
+    .cc-kv .k { color: var(--ink-3); letter-spacing: 0.06em; text-transform: uppercase; flex-shrink: 0; }
+    .cc-kv .v { color: var(--ink-1); text-align: right; overflow-wrap: anywhere; }
+    .cc-note { color: var(--ink-3); font-size: 12px; line-height: 1.45; margin: 0; }
+    .cc-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="mark" href="/home/"><img class="brand" src="/lab/assets/emotiv-logo.png?v=2" alt="Emotiv" /></a>
+    <span class="topbar-title" id="title">Camera check</span>
+    <div class="topbar-right">
+      <a class="nav-link" href="/home/">Services</a>
+      <button class="theme-toggle" type="button"></button>
+      <button class="signout" id="signout" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <div class="cc">
+    <section class="cc-stage" aria-label="Camera">
+      <div class="cc-frame" id="frame">
+        <video id="video" muted playsinline autoplay></video>
+        <canvas id="overlay"></canvas>
+        <div class="cc-ask" id="ask">
+          <div id="askText">Starting the camera…</div>
+          <button class="cc-btn" id="askBtn" type="button" hidden>Start camera</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="cc-side" aria-label="Read">
+      <nav class="cc-tabs" id="tabs"></nav>
+
+      <div class="cc-read" id="read">
+        <h2 id="headline">Waiting for the camera</h2>
+        <p id="detail"></p>
+      </div>
+
+      <div class="cc-row">
+        <button class="cc-btn" id="pause" type="button">Pause</button>
+        <button class="cc-btn" id="flip" type="button" hidden>Switch camera</button>
+      </div>
+
+      <div class="cc-cap">This read</div>
+      <div class="cc-kv">
+        <div class="row"><span class="k">Camera</span><span class="v" id="kvCamera">—</span></div>
+        <div class="row"><span class="k">Frame sent</span><span class="v" id="kvFrame">—</span></div>
+        <div class="row"><span class="k">Answer in</span><span class="v" id="kvLatency">—</span></div>
+        <div class="row"><span class="k">Status</span><span class="v" id="kvStatus">—</span></div>
+      </div>
+
+      <div class="cc-cap">Models asked</div>
+      <div class="cc-kv" id="models"><div class="row"><span class="v">—</span></div></div>
+
+      <p class="cc-note" id="note"></p>
+    </aside>
+  </div>
+
+  <script>
+    try {
+      const s = JSON.parse(localStorage.getItem('omnia.session') || 'null');
+      if (!s || s.tenant !== 'emotiv' || s.expiresAt <= Date.now()) location.replace('/login');
+    } catch { location.replace('/login'); }
+
+    document.getElementById('signout').onclick = () => {
+      localStorage.removeItem('omnia.session');
+      fetch('/api/auth/logout', { method: 'POST', keepalive: true }).finally(() => location.replace('/login'));
+    };
+
+    // The three services. `gapMs` is the least time between two frames sent
+    // while something is in view. The next frame goes when the answer to the
+    // last one is back, so a read that takes longer than this sets the pace.
+    // The radio read is ten model calls a frame once the row is found, so
+    // its gap is the longer one.
+    const SERVICES = {
+      'radio-seat': {
+        title: 'Radio connectors',
+        gapMs: 300,
+        note: 'Hold the module level, with the row of connectors across the picture and facing the camera side on, so each lever and the rail under it show. Not end on down the row and not from above. Each connector is marked pushed home or not, and one that is pulled turns red after about a second. This read is a preview: it has not been measured through this camera, and a housing with nothing in it is still marked one way or the other.',
+      },
+      'bolt-02': {
+        title: 'Bolt case 02',
+        gapMs: 250,
+        note: 'Hold one bolt side on, with the thread toward the camera. The wrong bolt for this pass is the short one with the wide pink band. The correct one has a washer.',
+      },
+      'bolt-03': {
+        title: 'Bolt case 03',
+        gapMs: 250,
+        note: 'Hold one bolt side on, with the thread toward the camera. The wrong bolt for this pass is the short blue one. The long one is correct.',
+      },
+    };
+
+    // The longest edge of the frame that is sent. The bolt read checks the
+    // colour of the shank, so this is not cut further.
+    const MAX_EDGE = 1280;
+    const JPEG_QUALITY = 0.85;
+    // A read older than this is not left on the picture.
+    const STALE_MS = 6000;
+    // With nothing in view for this long the page asks less often, and goes
+    // back to the service's gap on the first frame that shows something.
+    const IDLE_AFTER_MS = 8000;
+    const IDLE_GAP_MS = 1200;
+    // A verdict stays up this long through frames that give none, so one
+    // frame where the row or the bolt was not found does not blank it.
+    const HOLD_MS = 1200;
+    // Radio: a connector is marked not home when at least half of the last
+    // whole reads say so. One read marks it at once when it is the only read,
+    // and a tie goes to not home, which is the direction that gets a hand.
+    const VOTE_READS = 3;
+    const VOTE_MS = 4000;
+
+    const $ = (id) => document.getElementById(id);
+    const video = $('video');
+    const overlay = $('overlay');
+    const frame = $('frame');
+    const grab = document.createElement('canvas');
+
+    let service = null;
+    let svc = null;
+    let stream = null;
+    let facing = 'environment';
+    let mirrored = false;
+    let paused = false;
+    let inFlight = false;
+    let tickedAt = Date.now(); // when a frame was last taken
+    let timer = null;
+    let fails = 0;
+    let last = null; // { read, at }: what is on the screen
+    let held = null; // { read, at }: the last read that gave a verdict
+    let wholeReads = []; // radio: [{ at, bad: [bool x9] }]
+    let seenAt = Date.now(); // when a frame last showed something
+
+    function forget() {
+      last = null;
+      held = null;
+      wholeReads = [];
+      seenAt = Date.now();
+      fails = 0;
+    }
+
+    // The service is changed in place: the camera stays open and the next
+    // frame goes to the new one.
+    function setService(id, fromTab) {
+      service = SERVICES[id] ? id : 'radio-seat';
+      svc = SERVICES[service];
+      $('title').textContent = `Camera check · ${svc.title}`;
+      document.title = `${svc.title} · Emotiv`;
+      $('note').textContent = svc.note;
+      for (const tab of $('tabs').children) tab.classList.toggle('on', tab.dataset.service === service);
+      forget();
+      if (!fromTab) return;
+      history.replaceState(null, '', `/live/?service=${service}`);
+      $('models').innerHTML = '<div class="row"><span class="v">—</span></div>';
+      $('kvLatency').textContent = '—';
+      draw();
+      if (stream && !paused) {
+        setRead('', 'Reading', 'Waiting for the first answer.');
+        schedule(0);
+      }
+    }
+
+    $('tabs').innerHTML = Object.entries(SERVICES).map(([id, s]) =>
+      `<a class="cc-tab" data-service="${id}" href="/live/?service=${id}">${s.title}</a>`).join('');
+    $('tabs').addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-service]');
+      if (!tab) return;
+      e.preventDefault();
+      if (tab.dataset.service !== service) setService(tab.dataset.service, true);
+    });
+    setService(new URLSearchParams(location.search).get('service'), false);
+
+    function setRead(tone, headline, detail) {
+      $('read').className = `cc-read${tone ? ` ${tone}` : ''}`;
+      $('headline').textContent = headline;
+      $('detail').textContent = detail || '';
+    }
+
+    function setStatus(text) { $('kvStatus').textContent = text; }
+
+    function ask(text, button) {
+      $('askText').textContent = text;
+      $('askBtn').hidden = !button;
+      $('ask').hidden = false;
+    }
+
+    // ── camera ──────────────────────────────────────────────────────────
+
+    // Stopping the tracks is what hands the camera back, so another page or
+    // another tab can open it.
+    function stopCamera() {
+      clearTimeout(timer);
+      clearTimeout(cameraRetry);
+      if (stream) for (const t of stream.getTracks()) t.stop();
+      stream = null;
+      video.srcObject = null;
+      const lock = wakeLock;
+      wakeLock = null;
+      if (lock) lock.release().catch(() => {});
+    }
+
+    // The screen stays on while the camera is live, so a device left on a
+    // stand keeps reading. The browser drops the lock when the page is put
+    // in the background, and it is asked for again with the camera.
+    let wakeLock = null;
+    let wakeLockPending = false;
+    async function keepAwake() {
+      if (wakeLock || wakeLockPending || !navigator.wakeLock || !stream || paused || document.hidden) return;
+      wakeLockPending = true;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!stream || paused || document.hidden || wakeLock) {
+          lock.release().catch(() => {});
+          return;
+        }
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+        wakeLock = lock;
+      } catch { /* The device's own auto-lock setting decides. */ }
+      finally {
+        wakeLockPending = false;
+      }
+    }
+
+    // A camera that will not open is tried again by itself, so a page left
+    // unattended comes back without a tap.
+    let cameraRetry = null;
+    function retryCamera() {
+      clearTimeout(cameraRetry);
+      cameraRetry = setTimeout(() => { if (!paused && !document.hidden && !stream) startCamera(); }, 5000);
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        ask('This browser cannot open a camera on this page. The page has to be served over https.', false);
+        return;
+      }
+      stopCamera();
+      ask('Starting the camera…', false);
+      try {
+        // `ideal`, not `exact`: the back camera where there is one, and
+        // whatever the device has where there is not, which is a laptop's
+        // front camera.
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        });
+      } catch (err) {
+        const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
+        ask(denied
+          ? 'The camera was not allowed. Allow it for this site in the browser, then start it again.'
+          : `The camera did not start (${err?.name || 'error'}).`, true);
+        setStatus('no camera');
+        stream = null;
+        if (!denied) retryCamera();
+        return;
+      }
+      // Paused or put in the background while the camera was opening.
+      if (paused || document.hidden) { stopCamera(); return; }
+      video.srcObject = stream;
+      try { await video.play(); } catch { ask('Tap to start the camera.', true); return; }
+
+      const track = stream.getVideoTracks()[0];
+      // The device took the camera away: a call, another app, a long run.
+      // Stopping it from this page does not fire this.
+      const mine = stream;
+      track.addEventListener('ended', () => {
+        if (stream !== mine || paused || document.hidden) return;
+        stopCamera();
+        setStatus('no camera');
+        retryCamera();
+      });
+      keepAwake();
+      const got = track.getSettings?.().facingMode || '';
+      // A camera that faces the user is shown as a mirror. A laptop camera
+      // reports no facing at all, and it faces the user.
+      mirrored = got !== 'environment';
+      frame.classList.toggle('mirror', mirrored);
+      $('kvCamera').textContent = got === 'environment' ? 'back' : got === 'user' ? 'front' : (track.label || 'front');
+      $('ask').hidden = true;
+      // The first answer can take several seconds when a model has been idle.
+      if (!last) setRead('', 'Reading', 'Waiting for the first answer.');
+
+      try {
+        const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+        $('flip').hidden = cams.length < 2;
+      } catch { $('flip').hidden = true; }
+      schedule(0);
+    }
+
+    function fitFrame() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      frame.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+      // Height-led in a wide stage and width-led in a tall one, so the frame
+      // is as large as fits either way.
+      const stage = frame.parentElement.getBoundingClientRect();
+      const wide = (stage.width - 28) / (stage.height - 28) > video.videoWidth / video.videoHeight;
+      frame.style.height = wide ? '100%' : 'auto';
+      frame.style.width = wide ? 'auto' : '100%';
+      draw();
+    }
+    video.addEventListener('loadedmetadata', fitFrame);
+    video.addEventListener('resize', fitFrame);
+    window.addEventListener('resize', fitFrame);
+
+    // ── the read, drawn ─────────────────────────────────────────────────
+
+    const TONE = { ok: '#4ade80', bad: '#ef4444', unsure: '#f5f5f5' };
+
+    function draw() {
+      const rect = frame.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      overlay.width = Math.round(rect.width * dpr);
+      overlay.height = Math.round(rect.height * dpr);
+      const ctx = overlay.getContext('2d');
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      const read = last && Date.now() - last.at < STALE_MS ? last.read : null;
+      if (!read?.ok || !read.image?.width || !Array.isArray(read.boxes)) return;
+
+      const sx = overlay.width / read.image.width;
+      const sy = overlay.height / read.image.height;
+      ctx.lineWidth = Math.max(2, 3 * dpr);
+      ctx.font = `600 ${Math.round(13 * dpr)}px Inter, system-ui, sans-serif`;
+      ctx.textBaseline = 'bottom';
+      // Nine housings sit closer together than their labels are wide. A label
+      // that would land on one already drawn is left off, and its box still
+      // carries the colour.
+      const labelled = [];
+      for (const box of read.boxes) {
+        const w = box.width * sx;
+        const h = box.height * sy;
+        // The picture is flipped for a camera that faces the user, so the
+        // box is flipped with it. The words are not.
+        const x = mirrored ? overlay.width - (box.x * sx) - w : box.x * sx;
+        const y = box.y * sy;
+        const colour = TONE[box.tone] || TONE.unsure;
+        ctx.strokeStyle = colour;
+        ctx.strokeRect(x, y, w, h);
+        if (!box.label) continue;
+        const pad = 4 * dpr;
+        const tw = ctx.measureText(box.label).width + pad * 2;
+        const th = 18 * dpr;
+        const ty = y - th < 0 ? y + h : y - th;
+        const tx = x - ctx.lineWidth / 2;
+        if (labelled.some((r) => tx < r.x + r.w && r.x < tx + tw && ty < r.y + r.h && r.y < ty + th)) continue;
+        labelled.push({ x: tx, y: ty, w: tw, h: th });
+        ctx.fillStyle = colour;
+        ctx.fillRect(tx, ty, tw, th);
+        ctx.fillStyle = '#000';
+        ctx.fillText(box.label, x + pad - ctx.lineWidth / 2, ty + th - 2 * dpr);
+      }
+    }
+
+    // The nine housings of one whole radio read, each marked by the vote of
+    // the last few whole reads. The boxes are this read's; the marks and the
+    // count are the vote's. Housings are matched by their place along the
+    // row, left to right, which holds while the module is held one way round.
+    function voted(read, now) {
+      wholeReads.push({ at: now, bad: read.boxes.map((b) => b.tone === 'bad') });
+      wholeReads = wholeReads.filter((r) => now - r.at < VOTE_MS).slice(-VOTE_READS);
+      const bad = read.boxes.map((_, i) => wholeReads.filter((r) => r.bad[i]).length * 2 >= wholeReads.length);
+      const proud = bad.filter(Boolean).length;
+      const n = bad.length;
+      return {
+        ...read,
+        verdict: proud ? 'bad' : 'ok',
+        headline: proud ? `${proud} of ${n} not pushed home` : `${n} of ${n} read as pushed home`,
+        detail: proud ? 'Push the marked connectors home.' : 'No connector reads as standing proud.',
+        boxes: read.boxes.map((b, i) => ({ ...b, tone: bad[i] ? 'bad' : 'ok', label: bad[i] ? 'Not home' : '' })),
+      };
+    }
+
+    // What goes on the screen for one answer: the answer, or the last
+    // verdict when this frame gave none and that verdict is still fresh.
+    function settle(read) {
+      const now = Date.now();
+      const sees = read.ok && Array.isArray(read.boxes) && read.boxes.length > 0;
+      if (sees) seenAt = now;
+      if (read.ok && read.verdict) {
+        const shown = service === 'radio-seat' && read.boxes.length ? voted(read, now) : read;
+        held = { read: shown, at: now };
+        return shown;
+      }
+      if (held && now - held.at < HOLD_MS) return { ...held.read, heldOver: true };
+      held = null;
+      // Nothing in view: the next module starts its own vote.
+      if (!sees) wholeReads = [];
+      return read;
+    }
+
+    function show(answer, sentMs) {
+      const read = settle(answer);
+      last = { read, at: Date.now() };
+      if (read.ok) {
+        setRead(read.verdict || '', read.headline || '', read.detail || '');
+        setStatus(read.heldOver ? 'held' : read.preview ? 'preview' : 'read');
+      } else {
+        const why = {
+          not_configured: 'The vision service is not connected to this portal yet.',
+          vision_unreachable: 'The vision service did not answer.',
+          disabled: 'This read is switched off on the vision service.',
+          no_api_key: 'The vision service has no model key.',
+          no_vlm_key: 'This portal has no model key for the bolt check.',
+          vlm_failed: 'The bolt check did not answer.',
+          vlm_unreadable: 'The bolt check answered in a form this page could not read.',
+          no_detector_key: 'This portal has no detector key for the bolt check.',
+          detector_failed: 'The bolt detector did not answer.',
+        }[read.reason] || `The read failed (${read.reason || 'unknown'}).`;
+        setRead('', 'No read', why);
+        setStatus(read.reason || 'failed');
+      }
+      $('kvLatency').textContent = `${sentMs} ms`;
+      if (Array.isArray(read.models) && read.models.length) {
+        $('models').replaceChildren(...read.models.map((m) => {
+          const row = document.createElement('div');
+          row.className = 'row';
+          const v = document.createElement('span');
+          v.className = 'v';
+          v.style.textAlign = 'left';
+          v.textContent = m;
+          row.appendChild(v);
+          return row;
+        }));
+      }
+      draw();
+    }
+
+    // ── one frame out, one read back ────────────────────────────────────
+
+    // Bolt checks are two reads of the same frame. The detector says where
+    // the bolts are. The model, told the step, says which is right and which
+    // is wrong, along with where each bolt sits so a detector box on something
+    // that is not a bolt is left unmarked and not drawn.
+    const CALL_NEAR = 0.2;
+
+    function markBolt(found, called) {
+      if (!called?.ok) return called || { ok: false, reason: 'vlm_failed' };
+      const raw = found?.ok && Array.isArray(found.boxes) ? found.boxes : [];
+      const calls = Array.isArray(called.bolts) ? called.bolts : [];
+      const image = found?.ok ? found.image : null;
+      const mark = (box, bolt) => {
+        const call = typeof bolt === 'string' ? bolt : bolt?.call;
+        const tone = call === 'wrong' ? 'bad' : call === 'correct' ? 'ok' : 'unsure';
+        const label = call === 'wrong' ? 'Wrong' : call === 'correct' ? 'Correct' : 'Unsure';
+        return { ...box, tone, label };
+      };
+      const boxes = [];
+      if (calls.length && raw.length && image?.width && image?.height) {
+        const limit = CALL_NEAR * Math.max(image.width, image.height);
+        const pairs = [];
+        for (let ci = 0; ci < calls.length; ci++) {
+          const at = calls[ci]?.at;
+          if (!at) continue;
+          const px = at.x * image.width;
+          const py = at.y * image.height;
+          for (let bi = 0; bi < raw.length; bi++) {
+            const b = raw[bi];
+            const d = Math.hypot(b.x + b.width / 2 - px, b.y + b.height / 2 - py);
+            if (d <= limit) pairs.push({ ci, bi, d });
+          }
+        }
+        pairs.sort((a, b) => a.d - b.d);
+        const usedCall = new Set();
+        const usedBox = new Set();
+        for (const { ci, bi } of pairs) {
+          if (usedCall.has(ci) || usedBox.has(bi)) continue;
+          usedCall.add(ci);
+          usedBox.add(bi);
+          boxes.push(mark(raw[bi], calls[ci]));
+        }
+        if (!boxes.length && calls.every((b) => !b?.at) && raw.length === calls.length) {
+          for (let i = 0; i < raw.length; i++) boxes.push(mark(raw[i], calls[i]));
+        }
+      }
+      return {
+        ok: true,
+        verdict: called.verdict,
+        headline: called.headline,
+        detail: called.detail,
+        boxes,
+        image,
+        models: [].concat(found?.ok && found.models ? found.models : [], called.models || []),
+      };
+    }
+
+    // An answer that has not come in this long is given up on, so one request
+    // lost to the network or to a server that went away cannot hold the page.
+    // Each budget sits above the portal's own timeout plus upload time.
+    const BOLT_TIMEOUT_MS = 20000;
+    const RADIO_TIMEOUT_MS = 30000;
+
+    async function postRead(path, b64, timeoutMs = RADIO_TIMEOUT_MS) {
+      const gaveUp = new AbortController();
+      const clock = setTimeout(() => gaveUp.abort(), timeoutMs);
+      try {
+        const res = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ frame: b64 }),
+          signal: gaveUp.signal,
+        });
+        if (res.status === 401) return { signedOut: true };
+        return await res.json();
+      } finally {
+        clearTimeout(clock);
+      }
+    }
+
+    function grabFrame() {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return null;
+      const scale = Math.min(1, MAX_EDGE / Math.max(vw, vh));
+      grab.width = Math.round(vw * scale);
+      grab.height = Math.round(vh * scale);
+      // Never flipped. The read is of the scene as it is, and the boxes come
+      // back in these pixels.
+      grab.getContext('2d').drawImage(video, 0, 0, grab.width, grab.height);
+      $('kvFrame').textContent = `${grab.width}×${grab.height}`;
+      const url = grab.toDataURL('image/jpeg', JPEG_QUALITY);
+      return url.slice(url.indexOf('base64,') + 7);
+    }
+
+    function schedule(ms) {
+      clearTimeout(timer);
+      timer = setTimeout(tick, ms);
+    }
+
+    // One frame in flight, and the next is taken after the answer. A slow
+    // answer slows the page down and never queues frames behind it.
+    async function tick() {
+      if (paused || document.hidden || !stream || inFlight) return;
+      tickedAt = Date.now();
+      const b64 = grabFrame();
+      if (!b64) { schedule(300); return; }
+      inFlight = true;
+      const asked = service;
+      const started = Date.now();
+      let read;
+      try {
+        if (asked === 'bolt-02' || asked === 'bolt-03') {
+          const [found, called] = await Promise.all([
+            postRead(`/api/emotiv/live/${asked}`, b64, BOLT_TIMEOUT_MS),
+            postRead(`/api/emotiv/live/${asked}/call`, b64, BOLT_TIMEOUT_MS),
+          ]);
+          if (found?.signedOut || called?.signedOut) { location.replace('/login'); return; }
+          read = markBolt(found, called);
+        } else {
+          read = await postRead(`/api/emotiv/live/${asked}`, b64, RADIO_TIMEOUT_MS);
+          if (read?.signedOut) { location.replace('/login'); return; }
+        }
+      } catch {
+        read = { ok: false, reason: 'vision_unreachable' };
+      } finally {
+        inFlight = false;
+      }
+      // Paused or put in the background while this frame was out. The camera
+      // is off, so its answer is not put on the screen.
+      if (paused || !stream) return;
+      // The service was changed while this frame was out. Its answer is for
+      // the other one, so it is dropped.
+      if (asked !== service) { schedule(0); return; }
+      const took = Date.now() - started;
+      show(read, took);
+      // Asked again now and then, so a portal that comes back connected is
+      // picked up without a reload.
+      if (read.reason === 'not_configured') { schedule(15000); return; }
+      if (!read.ok) {
+        // One failed read is retried in a second. A service that stays down
+        // is asked every five, so it is not hammered.
+        fails += 1;
+        schedule(fails > 2 ? 5000 : 1000);
+        return;
+      }
+      fails = 0;
+      const gap = Date.now() - seenAt > IDLE_AFTER_MS ? IDLE_GAP_MS : svc.gapMs;
+      schedule(Math.max(0, gap - took));
+    }
+
+    // A read left on a picture that has moved on is wrong, so it is cleared.
+    setInterval(() => { if (last && Date.now() - last.at >= STALE_MS) draw(); }, 1000);
+
+    // The reads are a chain: each answer sets off the next frame. If the
+    // chain is ever dropped, this picks it up again.
+    setInterval(() => {
+      if (paused || document.hidden || !stream) return;
+      keepAwake();
+      if (!inFlight && Date.now() - tickedAt > RADIO_TIMEOUT_MS + 20000) schedule(0);
+    }, 5000);
+
+    function resume() {
+      paused = false;
+      $('pause').textContent = 'Pause';
+      forget();
+      startCamera();
+    }
+    $('askBtn').onclick = resume;
+    // Pause hands the camera back as well as stopping the reads.
+    $('pause').onclick = () => {
+      if (paused) { resume(); return; }
+      paused = true;
+      $('pause').textContent = 'Resume';
+      stopCamera();
+      forget();
+      draw();
+      setRead('', 'Paused', 'The camera is off, so another page can use it.');
+      setStatus('paused');
+      ask('Paused. The camera is off.', true);
+    };
+    $('flip').onclick = () => {
+      facing = facing === 'environment' ? 'user' : 'environment';
+      forget();
+      startCamera();
+    };
+    // A tab that is not on screen holds no camera and sends no frames.
+    document.addEventListener('visibilitychange', () => {
+      if (paused) return;
+      if (document.hidden) stopCamera();
+      else { forget(); startCamera(); }
+    });
+    window.addEventListener('pagehide', stopCamera);
+
+    // Asking which services can answer also starts their models loading, so
+    // they are on the way up while the camera is being allowed.
+    fetch('/api/emotiv/live/services', { cache: 'no-store' }).catch(() => {});
+
+    startCamera();
+  </script>
+</body>
+</html>

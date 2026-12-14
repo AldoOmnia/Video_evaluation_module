@@ -6,7 +6,7 @@
   <title>Emotiv · Platform</title>
   <link rel="icon" href="/lab/assets/daedalus-mark.svg?v=1" type="image/svg+xml" />
   <link rel="stylesheet" href="/lab/assets/platform.css?v=2" />
-  <link rel="stylesheet" href="/lab/assets/emotiv-portal.css?v=2" />
+  <link rel="stylesheet" href="/lab/assets/emotiv-portal.css?v=4" />
   <script src="/lab/assets/platform.js?v=2"></script>
 </head>
 <body>
@@ -25,9 +25,10 @@
       <div class="hero">
         <img class="hero-logo" src="/lab/assets/emotiv-logo.png?v=2" alt="Emotiv" />
         <h1>Dakkota station intelligence</h1>
-        <p class="sub">One service for the Emotiv stack so far: station replay. The rail on the right lists the models that stack routes, as it reported them on the newest replay.</p>
+        <p class="sub">Station replay plays recorded glasses sessions back through the Emotiv stack. Camera check reads this device's own camera. The rail on the right lists the models that stack routes, as it reported them on the station replays.</p>
       </div>
 
+      <div class="svcs">
       <a class="svc" href="/monitor/" id="svc-live">
         <div class="tag">01 · Service</div>
         <h2>Station replay</h2>
@@ -40,6 +41,20 @@
         <span class="pill" id="live-pill">Recorded</span>
         <span class="cta">Open station replay</span>
       </a>
+
+      <a class="svc" href="/live/" id="svc-camera">
+        <div class="tag">02 · Service</div>
+        <h2>Camera check</h2>
+        <p>Hold a part up to this device's camera and the read is drawn on the picture. Three checks, switched on the page: the radio module's nine connectors, each marked pushed home or not, and the bolt in the hand for case 02 and for case 03. The radio check is a preview.</p>
+        <div class="facts">
+          <div class="row"><span class="k">Checks</span><span class="v" id="cam-checks">—</span></div>
+          <div class="row"><span class="k">Camera</span><span class="v">Back, or front on a laptop</span></div>
+          <div class="row"><span class="k">Vision service</span><span class="v" id="cam-status">—</span></div>
+        </div>
+        <span class="pill" id="cam-pill">Camera</span>
+        <span class="cta">Open camera check</span>
+      </a>
+      </div>
     </main>
 
     <aside class="side" aria-label="Routed models">
@@ -98,6 +113,22 @@
         if (!done.length) return;
         const trace = await fetch(`/lab/assets/emotiv/traces/${done[0].id}.json`).then((r) => r.json());
         document.getElementById('lf-stack').textContent = `${trace.source.branch} ${trace.source.commit}`;
+      })
+      .catch(() => {});
+
+    // The camera card says whether the vision service behind it answers and
+    // how many of its checks can read, so that is known before it is opened.
+    fetch('/api/emotiv/live/services', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((body) => {
+        const all = body.services || [];
+        const on = all.filter((s) => s.enabled);
+        const off = all.find((s) => !s.enabled);
+        document.getElementById('cam-checks').textContent = all.map((s) => s.title).join(', ') || '—';
+        document.getElementById('cam-status').textContent = !on.length
+          ? (off && off.why) || 'Not connected'
+          : on.length === all.length ? 'Ready' : `${on.length} of ${all.length} ready`;
+        document.getElementById('cam-pill').classList.toggle('live', on.length > 0);
       })
       .catch(() => {});
 

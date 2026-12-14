@@ -18,7 +18,13 @@ const SCRYPT_P = 1;
 const KEYLEN = 32;
 
 export const SESSION_COOKIE = "omnia_session";
-const TOKEN_TTL_SEC = 60 * 60 * 8;
+/** Eight hours, unless AUTH_TOKEN_TTL_SEC names another length. A camera page
+ *  left running for days on a stand is given one that outlasts the show. */
+const TOKEN_TTL_SEC = (() => {
+  const asked = Number(process.env.AUTH_TOKEN_TTL_SEC);
+  if (!Number.isFinite(asked) || asked <= 0) return 60 * 60 * 8;
+  return Math.min(Math.max(Math.round(asked), 300), 60 * 60 * 24 * 14);
+})();
 
 /** Long-lived secret used to sign tokens. Dev boots without one; production sets AUTH_TOKEN_SECRET. */
 const TOKEN_SECRET = process.env.AUTH_TOKEN_SECRET || randomBytes(32).toString("hex");

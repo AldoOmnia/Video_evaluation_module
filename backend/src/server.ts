@@ -37,6 +37,7 @@ import {
   EMOTIV_HOME_HTML,
   EMOTIV_AGENT_HTML,
   EMOTIV_MONITOR_HTML,
+  EMOTIV_LIVE_HTML,
   SHARED_DIR,
 } from "./paths.js";
 
@@ -476,6 +477,13 @@ app.get(["/monitor", "/monitor/"], (_req, res) => {
   res.sendFile(EMOTIV_MONITOR_HTML);
 });
 
+// Camera checks — this device's camera, read by the Emotiv vision backend.
+// One page for the three services; `?service=` picks which.
+app.get(["/live", "/live/"], (_req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  res.sendFile(EMOTIV_LIVE_HTML);
+});
+
 // Facility knowledge base — per-station node graphs + component references.
 app.get(["/knowledge", "/knowledge/"], (_req, res) => {
   res.set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
@@ -559,7 +567,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-app.listen(config.port, "0.0.0.0", () => {
+// Every interface, unless HOST names one. Behind a local HTTPS front door it
+// is set to 127.0.0.1 so the front door is the only way in.
+app.listen(config.port, (process.env.HOST ?? "").trim() || "0.0.0.0", () => {
   // eslint-disable-next-line no-console
   console.log(
     `[brain-eval] listening on :${config.port}  stubMode=${stubMode}  ` +
