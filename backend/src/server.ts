@@ -567,7 +567,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-app.listen(config.port, "0.0.0.0", () => {
+// Every interface, unless HOST names one. Behind a local HTTPS front door it
+// is set to 127.0.0.1 so the front door is the only way in.
+app.listen(config.port, (process.env.HOST ?? "").trim() || "0.0.0.0", () => {
   // eslint-disable-next-line no-console
   console.log(
     `[brain-eval] listening on :${config.port}  stubMode=${stubMode}  ` +

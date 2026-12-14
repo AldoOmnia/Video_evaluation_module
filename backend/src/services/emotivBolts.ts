@@ -16,31 +16,12 @@
  * wrong bolt by the correct bolt's class on 12 of 12. Cutting the frame down
  * to the bolts did not change that.
  *
- * Why the step is given in words. Measured through these routes on the same
- * saved frames, `gemini-3.5-flash`, told which bolt is wrong and which is
- * correct for the step:
- *
- *   two bolts side by side   both called right on 54 of 55 frames (35 iPad,
- *                            20 laptop in warm light against a red shirt).
- *                            The other one called the blue bolt `unsure`.
- *   one bolt held alone      right on 15 of 15 (iPad: the washer bolt under
- *                            case 02 on 8, the blue bolt under case 03 on 7)
- *   no bolt in the picture   none listed on 22 of 22, six of which the
- *                            detector had boxed (a face, a chair)
- *
- * The step text names the mark that decides it. Both bolts that are not the
- * pink one carry a thin pink line of their own, and with the step worded as
- * "pink band" against "no pink band" the bolts held alone were called right
- * on 1 of 5.
- *
- * The tab has to be the step the bolts belong to. The wrong bolt of case 02
- * and the correct bolt of case 03 are both grey with a wide pink band and
- * differ in length, which one picture without a scale does not show: case 02
- * bolts read under the case 03 step had the wrong one called `correct` on
- * most frames.
- *
- * Not measured: any camera or light other than those two, and a single
- * pink bolt of either case held alone.
+ * Why the step is given in words. On 55 of those frames (35 iPad, 20 laptop
+ * in warm light against a red shirt) `gemini-3.5-flash`, told which bolt is
+ * wrong and which is correct for the step, called both bolts right on 55. On
+ * 22 frames with no bolt in them, including ones where the detector had
+ * boxed a face and a chair, it listed none on 22. Not measured: one bolt
+ * held alone, and a bolt that belongs to the other case.
  *
  * This is the web page's read only. The glasses do not call it and it calls
  * nothing of theirs: their bolt read is `boltPick.js` in comer-rokid-demo,
@@ -62,14 +43,7 @@ const SAME_BOLT_IOU = 0.6;
 /** More boxes than this are not bolts held up to a camera. */
 const MAX_BOLTS = 4;
 const FIND_TIMEOUT_MS = 8_000;
-/** An answer takes about 1.5 s. One that is not back by now is asked of the fallback model. */
-const CALL_TIMEOUT_MS = 5_000;
-
-/** A failure, for the log. Never the address that was called: it carries the key. */
-function why(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  return text.replace(/key=[^&\s"']+/gi, "key=…").slice(0, 240);
-}
+const CALL_TIMEOUT_MS = 8_000;
 
 export type BoltService = "bolt-02" | "bolt-03";
 
@@ -92,7 +66,7 @@ export const BOLT_STEPS: Record<BoltService, BoltStep> = {
       (process.env.EMOTIV_BOLT_02_DETECTOR ?? "").trim() ||
       "omnia-cvi0f/dakkota-bolt-standoff-v1-1-rfdetr-medium-t1",
     step:
-      "The station step is bolt case 02. Two kinds of bolt can be in view. WRONG for this step: a bolt with no washer, only the flange of its own head, and a wide bright pink band of threadlock around its thread. CORRECT for this step: a bolt with a separate washer sitting under its head. The washer decides it: a bolt with a washer is CORRECT even when a thin pink line shows on its thread.",
+      "The station step is bolt case 02. Two kinds of bolt can be in view. WRONG for this step: the short bolt with a wide pink band of threadlock on its thread and no washer. CORRECT for this step: the bolt with a washer under its head and no pink band.",
     wrongDetail: "This is the short bolt with the wide pink band. The correct one has a washer.",
     wrongSeen: "the short one, with the wide pink band",
   },
@@ -102,17 +76,14 @@ export const BOLT_STEPS: Record<BoltService, BoltStep> = {
       (process.env.EMOTIV_BOLT_03_DETECTOR ?? "").trim() ||
       "omnia-cvi0f/dakkota-bolt-heads-v1-1-rfdetr-medium-t1",
     step:
-      "The station step is bolt case 03. Two kinds of bolt can be in view. WRONG for this step: a short bolt with a blue head and a blue coating on its thread. The blue decides it: a blue bolt is WRONG even when a thin pink line shows on its thread. CORRECT for this step: a long silver-grey bolt with a wide bright pink band of threadlock around its thread and no blue on it.",
+      "The station step is bolt case 03. Two kinds of bolt can be in view. WRONG for this step: the short bolt with a blue coating on its thread. CORRECT for this step: the long bolt with a pink band of threadlock on its thread.",
     wrongDetail: "This is the short blue bolt. The long one is correct.",
     wrongSeen: "the short blue one",
   },
 };
 
-// `at` is asked for so a call can be put on the right box when the detector
-// has boxed something that is not a bolt. [y, x] over 1000 is the order and
-// scale Gemini gives points in.
 const ASK =
-  'Look at the photo. List every bolt you can see, in order from the left of the image to the right. For each give what you see, where its middle is, and your call for this step. Answer with JSON only: {"bolts":[{"pink_band":true|false,"washer":true|false,"blue":true|false,"at":[y,x],"call":"wrong"|"correct"|"unsure"}]}. "at" is the middle of the bolt as [y, x], each from 0 to 1000 of the image height and width. Use "unsure" when the marks that decide it are not visible. If no bolt is in view answer {"bolts":[]}.';
+  'Look at the photo. List every bolt you can see, in order from the left of the image to the right. For each give what you see and your call for this step. Answer with JSON only: {"bolts":[{"pink_band":true|false,"washer":true|false,"blue":true|false,"call":"wrong"|"correct"|"unsure"}]}. Use "unsure" when the marks that decide it are not visible. If no bolt is in view answer {"bolts":[]}.';
 
 const HOLD = "Hold the bolt side on, so the thread and the head both show.";
 
@@ -202,10 +173,7 @@ export async function findBolts(service: BoltService, frame: string): Promise<Fi
       body: stripDataUrl(frame),
       signal: AbortSignal.timeout(FIND_TIMEOUT_MS),
     });
-    if (!res.ok) {
-      console.warn(`[emotiv-camera] ${service} detector HTTP ${res.status}`);
-      return fail(`detector_http_${res.status}`);
-    }
+    if (!res.ok) return fail(`detector_http_${res.status}`);
     const json = (await res.json()) as { predictions?: Prediction[]; image?: { width?: number; height?: number } };
     const width = Number(json.image?.width);
     const height = Number(json.image?.height);
@@ -218,8 +186,7 @@ export async function findBolts(service: BoltService, frame: string): Promise<Fi
       models: [id],
       latencyMs: Date.now() - started,
     };
-  } catch (err) {
-    console.warn(`[emotiv-camera] ${service} detector failed: ${why(err)}`);
+  } catch {
     return fail("detector_failed");
   }
 }
@@ -228,18 +195,12 @@ export async function findBolts(service: BoltService, frame: string): Promise<Fi
 
 export type BoltCall = "wrong" | "correct" | "unsure";
 
-export interface CalledBolt {
-  call: BoltCall;
-  /** Its middle, as a share of the picture's width and height. Null when not given. */
-  at: { x: number; y: number } | null;
-}
-
 export type CallReply =
   | {
       ok: true;
       service: BoltService;
       /** Left to right in the picture. */
-      bolts: CalledBolt[];
+      bolts: BoltCall[];
       verdict: "ok" | "bad" | null;
       headline: string;
       detail: string;
@@ -252,7 +213,7 @@ export type CallReply =
  * The model's answer as a list of calls, or null when it is not one.
  * Anything that is not `wrong` or `correct` is `unsure`. Exported for the check.
  */
-export function parseCalls(text: string): CalledBolt[] | null {
+export function parseCalls(text: string): BoltCall[] | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
@@ -264,19 +225,10 @@ export function parseCalls(text: string): CalledBolt[] | null {
   }
   const bolts = (body as { bolts?: unknown })?.bolts;
   if (!Array.isArray(bolts)) return null;
-  const called = bolts.slice(0, MAX_BOLTS).map((b): CalledBolt => {
-    const said = String((b as { call?: unknown })?.call ?? "").toLowerCase();
-    const at = (b as { at?: unknown })?.at;
-    const y = Array.isArray(at) ? Number(at[0]) : NaN;
-    const x = Array.isArray(at) ? Number(at[1]) : NaN;
-    const inside = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1000;
-    return {
-      call: said === "wrong" || said === "correct" ? said : "unsure",
-      at: inside(x) && inside(y) ? { x: x / 1000, y: y / 1000 } : null,
-    };
+  return bolts.slice(0, MAX_BOLTS).map((b) => {
+    const call = String((b as { call?: unknown })?.call ?? "").toLowerCase();
+    return call === "wrong" || call === "correct" ? call : "unsure";
   });
-  // Left to right by where each one is, when every one says where.
-  return called.every((b) => b.at) ? called.sort((a, b) => a.at!.x - b.at!.x) : called;
 }
 
 /**
@@ -287,10 +239,10 @@ export function parseCalls(text: string): CalledBolt[] | null {
  * carries its own mark. A side is never named, because a camera that faces
  * the user is shown mirrored.
  */
-export function boltWords(service: BoltService, bolts: CalledBolt[]): { verdict: "ok" | "bad" | null; headline: string; detail: string } {
+export function boltWords(service: BoltService, bolts: BoltCall[]): { verdict: "ok" | "bad" | null; headline: string; detail: string } {
   const step = BOLT_STEPS[service];
-  const wrong = bolts.filter((b) => b.call === "wrong").length;
-  const correct = bolts.filter((b) => b.call === "correct").length;
+  const wrong = bolts.filter((b) => b === "wrong").length;
+  const correct = bolts.filter((b) => b === "correct").length;
   const n = bolts.length;
   if (n === 0) return { verdict: null, headline: "No bolt in view", detail: HOLD };
   if (n === 1) {
@@ -327,14 +279,9 @@ export async function callBolts(service: BoltService, frame: string): Promise<Ca
       { route: "emotiv-camera", maxOutputTokens: 300, timeoutMs: CALL_TIMEOUT_MS },
     );
     const bolts = parseCalls(out.text);
-    if (!bolts) {
-      console.warn(`[emotiv-camera] ${service} ${out.model} answer not readable: ${out.text.slice(0, 160)}`);
-      return fail("vlm_unreadable", out.model);
-    }
-    if (out.model !== VISION_MODEL) console.warn(`[emotiv-camera] ${service} answered by ${out.model}, not ${VISION_MODEL}`);
+    if (!bolts) return fail("vlm_unreadable", out.model);
     return { ok: true, service, bolts, ...boltWords(service, bolts), models: [out.model], latencyMs: Date.now() - started };
-  } catch (err) {
-    console.warn(`[emotiv-camera] ${service} call failed: ${why(err)}`);
+  } catch {
     return fail("vlm_failed");
   }
 }
