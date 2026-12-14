@@ -62,7 +62,16 @@ const SAME_BOLT_IOU = 0.6;
 /** More boxes than this are not bolts held up to a camera. */
 const MAX_BOLTS = 4;
 const FIND_TIMEOUT_MS = 8_000;
+/** An answer takes about 2 s. One that is not back by now is asked of the
+ *  fallback model. Set by hand to the 8 s the iPad run of 14 December passed
+ *  with: on that run one answer in twenty took 5.9 s or longer. */
 const CALL_TIMEOUT_MS = 8_000;
+
+/** A failure, for the log. Never the address that was called: it carries the key. */
+function why(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.replace(/key=[^&\s"']+/gi, "key=…").slice(0, 240);
+}
 
 export type BoltService = "bolt-02" | "bolt-03";
 
@@ -195,7 +204,10 @@ export async function findBolts(service: BoltService, frame: string): Promise<Fi
       body: stripDataUrl(frame),
       signal: AbortSignal.timeout(FIND_TIMEOUT_MS),
     });
-    if (!res.ok) return fail(`detector_http_${res.status}`);
+    if (!res.ok) {
+      console.warn(`[emotiv-camera] ${service} detector HTTP ${res.status}`);
+      return fail(`detector_http_${res.status}`);
+    }
     const json = (await res.json()) as { predictions?: Prediction[]; image?: { width?: number; height?: number } };
     const width = Number(json.image?.width);
     const height = Number(json.image?.height);
@@ -208,7 +220,8 @@ export async function findBolts(service: BoltService, frame: string): Promise<Fi
       models: [id],
       latencyMs: Date.now() - started,
     };
-  } catch {
+  } catch (err) {
+    console.warn(`[emotiv-camera] ${service} detector failed: ${why(err)}`);
     return fail("detector_failed");
   }
 }
@@ -316,9 +329,14 @@ export async function callBolts(service: BoltService, frame: string): Promise<Ca
       { route: "emotiv-camera", maxOutputTokens: 300, timeoutMs: CALL_TIMEOUT_MS },
     );
     const bolts = parseCalls(out.text);
-    if (!bolts) return fail("vlm_unreadable", out.model);
+    if (!bolts) {
+      console.warn(`[emotiv-camera] ${service} ${out.model} answer not readable: ${out.text.slice(0, 160)}`);
+      return fail("vlm_unreadable", out.model);
+    }
+    if (out.model !== VISION_MODEL) console.warn(`[emotiv-camera] ${service} answered by ${out.model}, not ${VISION_MODEL}`);
     return { ok: true, service, bolts, ...boltWords(service, bolts), models: [out.model], latencyMs: Date.now() - started };
-  } catch {
+  } catch (err) {
+    console.warn(`[emotiv-camera] ${service} call failed: ${why(err)}`);
     return fail("vlm_failed");
   }
 }
