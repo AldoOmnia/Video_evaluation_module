@@ -34,7 +34,11 @@ function covers({ ips, name }) {
     const cert = new crypto.X509Certificate(fs.readFileSync(CRT));
     const san = cert.subjectAltName || "";
     if (new Date(cert.validTo).getTime() - Date.now() < 36 * 3600 * 1000) return false;
-    return ips.every((ip) => san.includes(`IP Address:${ip}`)) && (!name || san.includes(`DNS:${name}`));
+    const entries = new Set(san.split(/,\s*/).map((s) => s.trim().toLowerCase()).filter(Boolean));
+    return (
+      ips.every((ip) => entries.has(`ip address:${ip.toLowerCase()}`)) &&
+      (!name || entries.has(`dns:${name.toLowerCase()}`))
+    );
   } catch {
     return false;
   }
@@ -108,7 +112,9 @@ function summarize(p, buf) {
     if (!j || typeof j !== "object" || Array.isArray(j.services)) return "";
     const models = Array.isArray(j.models) ? j.models.join("|") : "";
     const boxes = Array.isArray(j.boxes) ? j.boxes.length : "";
-    const bolts = Array.isArray(j.bolts) ? ` bolts=${j.bolts.join(",") || "none"}` : "";
+    const bolts = Array.isArray(j.bolts)
+      ? ` bolts=${j.bolts.map((b) => (typeof b === "string" ? b : b?.call || "?")).join(",") || "none"}`
+      : "";
     const said = j.headline ? ` said="${String(j.headline).slice(0, 60)}"` : "";
     return ` ok=${j.ok === true} reason=${j.reason || "-"} verdict=${j.verdict || "-"} modelMs=${j.latencyMs ?? "-"} boxes=${boxes}${bolts}${said} models=${models || "-"}`;
   } catch {

@@ -330,13 +330,22 @@
     // stand keeps reading. The browser drops the lock when the page is put
     // in the background, and it is asked for again with the camera.
     let wakeLock = null;
+    let wakeLockPending = false;
     async function keepAwake() {
-      if (wakeLock || !navigator.wakeLock || document.hidden) return;
+      if (wakeLock || wakeLockPending || !navigator.wakeLock || !stream || paused || document.hidden) return;
+      wakeLockPending = true;
       try {
         const lock = await navigator.wakeLock.request('screen');
+        if (!stream || paused || document.hidden || wakeLock) {
+          lock.release().catch(() => {});
+          return;
+        }
         lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
         wakeLock = lock;
       } catch { /* The device's own auto-lock setting decides. */ }
+      finally {
+        wakeLockPending = false;
+      }
     }
 
     // A camera that will not open is tried again by itself, so a page left
@@ -546,36 +555,69 @@
 
     // Bolt checks are two reads of the same frame. The detector says where
     // the bolts are. The model, told the step, says which is right and which
-    // is wrong. Those calls are in the same left-to-right order as the boxes.
+    // is wrong, along with where each bolt sits so a detector box on something
+    // that is not a bolt is left unmarked and not drawn.
+    const CALL_NEAR = 0.2;
+
     function markBolt(found, called) {
       if (!called?.ok) return called || { ok: false, reason: 'vlm_failed' };
       const raw = found?.ok && Array.isArray(found.boxes) ? found.boxes : [];
       const calls = Array.isArray(called.bolts) ? called.bolts : [];
-      const boxes = raw.map((b, i) => {
-        const call = calls[i] || '';
+      const image = found?.ok ? found.image : null;
+      const mark = (box, bolt) => {
+        const call = typeof bolt === 'string' ? bolt : bolt?.call;
         const tone = call === 'wrong' ? 'bad' : call === 'correct' ? 'ok' : 'unsure';
-        const label = call === 'wrong' ? 'Wrong' : call === 'correct' ? 'Correct' : call === 'unsure' ? 'Unsure' : '';
-        return { ...b, tone, label };
-      });
+        const label = call === 'wrong' ? 'Wrong' : call === 'correct' ? 'Correct' : 'Unsure';
+        return { ...box, tone, label };
+      };
+      const boxes = [];
+      if (calls.length && raw.length && image?.width && image?.height) {
+        const limit = CALL_NEAR * Math.max(image.width, image.height);
+        const pairs = [];
+        for (let ci = 0; ci < calls.length; ci++) {
+          const at = calls[ci]?.at;
+          if (!at) continue;
+          const px = at.x * image.width;
+          const py = at.y * image.height;
+          for (let bi = 0; bi < raw.length; bi++) {
+            const b = raw[bi];
+            const d = Math.hypot(b.x + b.width / 2 - px, b.y + b.height / 2 - py);
+            if (d <= limit) pairs.push({ ci, bi, d });
+          }
+        }
+        pairs.sort((a, b) => a.d - b.d);
+        const usedCall = new Set();
+        const usedBox = new Set();
+        for (const { ci, bi } of pairs) {
+          if (usedCall.has(ci) || usedBox.has(bi)) continue;
+          usedCall.add(ci);
+          usedBox.add(bi);
+          boxes.push(mark(raw[bi], calls[ci]));
+        }
+        if (!boxes.length && calls.every((b) => !b?.at) && raw.length === calls.length) {
+          for (let i = 0; i < raw.length; i++) boxes.push(mark(raw[i], calls[i]));
+        }
+      }
       return {
         ok: true,
         verdict: called.verdict,
         headline: called.headline,
         detail: called.detail,
         boxes,
-        image: found?.ok ? found.image : null,
+        image,
         models: [].concat(found?.ok && found.models ? found.models : [], called.models || []),
       };
     }
 
     // An answer that has not come in this long is given up on, so one request
     // lost to the network or to a server that went away cannot hold the page.
-    // The slowest read that still answers is the bolt model and its fallback.
-    const READ_TIMEOUT_MS = 16000;
+    // Each budget sits above the portal's own timeout plus upload time.
+    const BOLT_TIMEOUT_MS = 20000;
+    const RADIO_TIMEOUT_MS = 30000;
 
-    async function postRead(path, b64) {
+    async function postRead(path, b64, timeoutMs = RADIO_TIMEOUT_MS) {
       const gaveUp = new AbortController();
-      const clock = setTimeout(() => gaveUp.abort(), READ_TIMEOUT_MS);
+      const clock = setTimeout(() => gaveUp.abort(), timeoutMs);
       try {
         const res = await fetch(path, {
           method: 'POST',
@@ -624,13 +666,13 @@
       try {
         if (asked === 'bolt-02' || asked === 'bolt-03') {
           const [found, called] = await Promise.all([
-            postRead(`/api/emotiv/live/${asked}`, b64),
-            postRead(`/api/emotiv/live/${asked}/call`, b64),
+            postRead(`/api/emotiv/live/${asked}`, b64, BOLT_TIMEOUT_MS),
+            postRead(`/api/emotiv/live/${asked}/call`, b64, BOLT_TIMEOUT_MS),
           ]);
           if (found?.signedOut || called?.signedOut) { location.replace('/login'); return; }
           read = markBolt(found, called);
         } else {
-          read = await postRead(`/api/emotiv/live/${asked}`, b64);
+          read = await postRead(`/api/emotiv/live/${asked}`, b64, RADIO_TIMEOUT_MS);
           if (read?.signedOut) { location.replace('/login'); return; }
         }
       } catch {
@@ -669,7 +711,7 @@
     setInterval(() => {
       if (paused || document.hidden || !stream) return;
       keepAwake();
-      if (!inFlight && Date.now() - tickedAt > READ_TIMEOUT_MS + 20000) schedule(0);
+      if (!inFlight && Date.now() - tickedAt > RADIO_TIMEOUT_MS + 20000) schedule(0);
     }, 5000);
 
     function resume() {
